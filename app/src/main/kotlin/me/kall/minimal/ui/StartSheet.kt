@@ -1,0 +1,448 @@
+﻿package me.kall.minimal.ui
+
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import me.kall.minimal.core.AppListRow
+import me.kall.minimal.core.AppQuery
+import me.kall.minimal.data.AppEntry
+import me.kall.minimal.data.UsageStore
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun StartSheet(
+
+    context: Context,
+    backdrop: ImageBitmap?,
+    apps: List<AppEntry>,
+    onDismiss: () -> Unit,
+    onLaunch: (AppEntry) -> Unit,
+) {
+    BackHandler { onDismiss() }
+
+    var query by remember { mutableStateOf("") }
+    var usage by remember { mutableStateOf(UsageStore.loadStats(context)) }
+    var pinnedKeys by remember { mutableStateOf(UsageStore.loadPinned(context)) }
+
+    val filtered = remember(query, apps) { AppQuery.filter(apps, query) }
+    val rows = remember(filtered) { AppQuery.alphabetRows(filtered) }
+    val recent = remember(usage, apps) { AppQuery.recentlyUsed(apps, usage) }
+    val pinnedApps = remember(pinnedKeys, apps) { AppQuery.pinned(apps, pinnedKeys) }
+    val headerIndex = remember(rows) { buildHeaderIndex(rows) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val showExtraSections = query.isBlank()
+    val recentVisible = showExtraSections && recent.isNotEmpty()
+    val pinnedVisible = showExtraSections && pinnedApps.isNotEmpty()
+    val extraRows = (if (recentVisible) 1 else 0) + (if (pinnedVisible) 1 else 0)
+
+    val recordAndLaunch: (AppEntry) -> Unit = { entry ->
+        UsageStore.record(context, entry.key)
+        usage = UsageStore.loadStats(context)
+        onLaunch(entry)
+    }
+
+    val togglePin: (AppEntry) -> Unit = { entry ->
+        val pinnedNow = UsageStore.togglePinned(context, entry.key)
+        pinnedKeys = UsageStore.loadPinned(context)
+        val text = if (pinnedNow) "已固定到开始菜单" else "已取消固定"
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (backdrop != null) {
+            Image(
+                bitmap = backdrop,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+        } else {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        ) {
+            SearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                onDismiss = onDismiss,
+            )
+
+            if (rows.isEmpty() && !recentVisible && !pinnedVisible) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "没有找到应用",
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = 15.sp,
+                    )
+                }
+            } else {
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 10.dp, end = 26.dp),
+                    ) {
+                        if (pinnedVisible) {
+                            item(key = "pinned") {
+                                PinnedSection(pinnedApps, recordAndLaunch, togglePin)
+                            }
+                        }
+                        if (recentVisible) {
+                            item(key = "recent") {
+                                RecentSection(recent, recordAndLaunch)
+                            }
+                        }
+
+                        items(
+                            items = rows,
+                            key = { row ->
+                                when (row) {
+                                    is AppListRow.Header -> "header-" + row.letter
+                                    is AppListRow.Item -> "app-" + row.app.key
+                                }
+                            },
+                        ) { row ->
+                            when (row) {
+                                is AppListRow.Header -> HeaderRow(row.letter)
+                                is AppListRow.Item -> AppRow(
+                                    entry = row.app,
+                                    pinned = pinnedKeys.contains(row.app.key),
+                                    onClick = { recordAndLaunch(row.app) },
+                                    onLongClick = { togglePin(row.app) },
+                                )
+                            }
+                        }
+                        item(key = "bottom-space") {
+                            Spacer(Modifier.height(LocalConfiguration.current.screenHeightDp.dp * 0.25f))
+                        }
+                    }
+
+
+                    if (showExtraSections && headerIndex.isNotEmpty()) {
+                        AlphabetIndex(
+                            letters = headerIndex.keys.toList(),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .padding(top = 4.dp, bottom = 12.dp),
+                            onPick = { letter ->
+                                val target = headerIndex[letter] ?: return@AlphabetIndex
+                                scope.launch {
+                                    listState.scrollToItem(target + extraRows)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildHeaderIndex(rows: List<AppListRow<AppEntry>>): Map<String, Int> {
+    val index = LinkedHashMap<String, Int>()
+    rows.forEachIndexed { position, row ->
+        if (row is AppListRow.Header && !index.containsKey(row.letter)) {
+            index[row.letter] = position
+        }
+    }
+    return index
+}
+
+@Composable
+private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(26.dp)),
+            placeholder = {
+                Text(text = "搜索应用", color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp)
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(26.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.White.copy(alpha = 0.14f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.14f),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+        )
+        Text(
+            text = "取消",
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = 15.sp,
+            modifier = Modifier
+                .clickable { onDismiss() }
+                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        color = Color.White.copy(alpha = 0.55f),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun RecentSection(apps: List<AppEntry>, onLaunch: (AppEntry) -> Unit) {
+    Column {
+        SectionLabel("最近使用")
+        Row(
+            modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            for (entry in apps) {
+                AppIcon(entry = entry, size = 46.dp, onClick = { onLaunch(entry) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedSection(
+
+    apps: List<AppEntry>,
+    onLaunch: (AppEntry) -> Unit,
+    onUnpin: (AppEntry) -> Unit,
+) {
+    Column {
+        SectionLabel("已固定")
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 2.dp, bottom = 4.dp),
+            maxItemsInEachRow = 5,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (entry in apps) {
+                Column(
+                    modifier = Modifier
+                        .width(58.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            onClick = { onLaunch(entry) },
+                            onLongClick = { onUnpin(entry) },
+                        )
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AppIcon(entry = entry, size = 44.dp, onClick = null)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = entry.label,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIcon(entry: AppEntry, size: Dp, onClick: (() -> Unit)?) {
+
+    val icon = remember(entry.key) { entry.icon.toImageBitmap() }
+    val modifier = if (onClick == null) {
+        Modifier.size(size)
+    } else {
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.28f))
+            .clickable { onClick() }
+    }
+    Image(
+        bitmap = icon,
+        contentDescription = entry.label,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun HeaderRow(text: String) {
+    Text(
+        text = text,
+        color = Color.White.copy(alpha = 0.55f),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, top = 14.dp, bottom = 6.dp),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppRow(
+    entry: AppEntry,
+    pinned: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val icon = remember(entry.key) { entry.icon.toImageBitmap() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            bitmap = icon,
+            contentDescription = entry.label,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = entry.label,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (pinned) {
+            Text(
+                text = "已固定",
+                color = Color.White.copy(alpha = 0.4f),
+                fontSize = 11.sp,
+            )
+        }
+    }
+    Spacer(Modifier.height(2.dp))
+}
+
+@Composable
+private fun AlphabetIndex(
+    letters: List<String>,
+    modifier: Modifier = Modifier,
+    onPick: (String) -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .width(26.dp)
+            .pointerInput(letters) {
+                val heightPx = size.height
+                fun letterAt(y: Float): String? {
+                    if (letters.isEmpty() || heightPx <= 0) return null
+                    val ratio = (y / heightPx).coerceIn(0f, 0.999f)
+                    val position = (ratio * letters.size).toInt().coerceIn(0, letters.size - 1)
+                    return letters[position]
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    letterAt(down.position.y)?.let(onPick)
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        if (!change.pressed) break
+                        letterAt(change.position.y)?.let(onPick)
+                        change.consume()
+                    }
+                }
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        for (letter in letters) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = letter,
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 10.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+

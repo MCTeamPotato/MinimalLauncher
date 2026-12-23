@@ -1,0 +1,24 @@
+# Gradle
+.gradle/
+build/
+app/build/
+core/build/
+
+# Kotlin
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+
+# Local machine config
+local.properties
+
+# Native / misc
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">极简桌面</string>
+    <string name="search_hint">搜索应用</string>
+    <string name="all_apps">全部应用</string>
+</resources>
