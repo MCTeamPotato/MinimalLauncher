@@ -16,6 +16,7 @@
 - **搜索优先 + 拼音匹配**：支持按应用名、包名、全拼、首字母过滤（如 微信 → `wx` / `weixin`）。
 - **A–Z 分组列表**：按中文排序规则分组，右侧字母索引条可点按/拖动快速定位；搜索框右侧圆形按钮一键回到顶部。
 - **已固定 + 最近使用**：长按列表行或已固定块即可切换固定状态，使用频次与固定列表持久化。
+- **图标包 + 配置备份**：支持 appfilter 标准图标包（缺失图标回退原图）；固定列表、使用记录、壁纸参数与图标包选择可导出 / 导入 JSON。
 - **细节交互**：打开菜单不自动聚焦搜索框；返回键、多任务键、Home 键、左缘向右滑动均可收回菜单；列表底部留出空白余量并在导航条上沿硬裁切。
 
 ## 技术栈
@@ -37,7 +38,7 @@ MinimalLauncher/
 │       ├── AndroidManifest.xml          # HOME / LAUNCHER intent-filter、QUERY_ALL_PACKAGES、SET_WALLPAPER
 │       ├── kotlin/me/kall/minimal/
 │       │   ├── MainActivity.kt          # 入口、edge-to-edge、强制深色状态栏图标
-│       │   ├── data/                    # AppEntry、LauncherApps、PinyinIndex、UsageStore、WallpaperStore、WallpaperMeta
+│       │   ├── data/                    # AppEntry、LauncherApps、PinyinIndex、UsageStore、WallpaperStore、WallpaperMeta、IconPackStore、BackupStore
 │       │   ├── ui/                      # HomeScreen、StartSheet、EditPanel、CropEditor、WallpaperCanvas、IconPainter
 │       │   └── util/                    # WallpaperLoader（亮度采样）、BlurredWallpaper（预模糊派生图）
 │       └── res/
@@ -90,6 +91,7 @@ adb shell cmd package set-home-activity com.miui.home/.launcher.Launcher
 4. 长按应用行可固定 / 取消固定。
 5. 按返回键、多任务键、Home 键，或在左缘向右滑动收回菜单，回到纯净壁纸。
 6. 长按壁纸空白打开编辑面板：选图、调整裁剪、模糊强度、开始菜单遮罩、同步系统壁纸。
+7. 编辑面板底部可切换图标包（appfilter 标准）、导出 / 导入配置 JSON。
 
 ## 已知限制
 
@@ -97,6 +99,7 @@ adb shell cmd package set-home-activity com.miui.home/.launcher.Launcher
 - **状态栏图标**：作为桌面时系统可能强制下发白色图标，浅色壁纸下不可见，应用会在前台反复下发深色图标（对深色壁纸不友好，后续计划提供手动开关）。
 - **背景管控**：桌面类应用易被省电策略回收，建议加入自启动白名单并设为「无限制耗电」。
 - **系统升级**：HyperOS 大版本升级可能重置默认桌面。
+- **图标包**：只支持 appfilter 标准图标包（Nova / Lawnchair 系），HyperOS 主题商店图标包不适用；配置备份不含壁纸图片。
 
 ## 路线图
 
@@ -104,9 +107,10 @@ adb shell cmd package set-home-activity com.miui.home/.launcher.Launcher
 - [x] M2 开始菜单：浮层、预模糊、动画、A–Z 列表、拼音搜索、字母索引
 - [x] M3 打磨：遮罩亮度自适应、状态栏图标下发、回到顶部按钮
 - [x] M3.5 自持壁纸：仓库、相册选图、裁剪、模糊、遮罩调节、同步系统壁纸
-- [ ] M4 边角：图标包、配置备份
+- [x] M4 边角：图标包（appfilter）、配置备份 JSON
 
 更完整的设计与决策记录见 [`docs/极简桌面设计方案.md`](docs/极简桌面设计方案.md)。
+
 
 
 

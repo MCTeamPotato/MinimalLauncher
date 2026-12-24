@@ -13,9 +13,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -23,6 +27,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,6 +47,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import me.kall.minimal.core.WallpaperMath
+import me.kall.minimal.data.BackupStore
+import me.kall.minimal.data.IconPackStore
 import me.kall.minimal.data.WallpaperMeta
 import me.kall.minimal.data.WallpaperStore
 
@@ -64,6 +71,8 @@ fun EditPanel(
     onChanged: () -> Unit,
     onPickUri: (android.net.Uri) -> Unit,
     onAdjustCrop: () -> Unit,
+    onIconPackChanged: () -> Unit,
+    onRestored: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -71,6 +80,9 @@ fun EditPanel(
         mutableFloatStateOf(meta?.blurBoost ?: WallpaperMeta.DEFAULT_BLUR_BOOST)
     }
     var syncOn by remember(meta?.syncSystem) { mutableStateOf(meta?.syncSystem ?: true) }
+    var pack by remember { mutableStateOf(IconPackStore.selected(context)) }
+    var packPickerOpen by remember { mutableStateOf(false) }
+    val iconPacks = remember { IconPackStore.available(context) }
     val autoAlpha = if (meta == null) 0.62f else WallpaperMath.scrimAlpha(meta.brightness)
     var autoScrim by remember(meta?.scrimOverride) {
         mutableStateOf(meta == null || meta.scrimOverride < 0f)
@@ -83,6 +95,31 @@ fun EditPanel(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPickUri(uri)
+    }
+
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { BackupStore.export(context, uri) }
+            Toast.makeText(
+                context,
+                if (ok) "配置已导出" else "导出失败，换个位置试试",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { BackupStore.import(context, uri) }
+            Toast.makeText(
+                context,
+                if (ok) "配置已导入" else "导入失败，文件格式不对",
+                Toast.LENGTH_SHORT,
+            ).show()
+            if (ok) onRestored()
+        }
     }
 
     ModalBottomSheet(
@@ -238,7 +275,97 @@ fun EditPanel(
                     ),
                 )
             }
+
+            Spacer(Modifier.height(22.dp))
+            Text("图标包", color = TEXT_SOFT, fontSize = 13.sp)
+            Spacer(Modifier.height(4.dp))
+            PanelAction(
+                title = IconPackStore.displayName(context, pack),
+                subtitle = "标准 appfilter 图标包；缺少的图标回退原图",
+                onClick = { packPickerOpen = true },
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Text("配置备份", color = TEXT_SOFT, fontSize = 13.sp)
+            Spacer(Modifier.height(4.dp))
+            PanelAction(
+                title = "导出配置",
+                subtitle = "固定列表 / 使用记录 / 壁纸参数写进 JSON（不含图片）",
+                onClick = { exporter.launch("minimal-launcher-backup.json") },
+            )
+            PanelAction(
+                title = "导入配置",
+                subtitle = "从 JSON 恢复并覆盖当前配置",
+                onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            )
         }
+    }
+
+    if (packPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { packPickerOpen = false },
+            containerColor = PANEL_BG,
+            title = { Text("图标包", color = TEXT_PRIMARY, fontSize = 17.sp) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    PackOption(
+                        label = "跟随系统",
+                        selected = pack.isNullOrEmpty(),
+                        onClick = {
+                            pack = null
+                            IconPackStore.setSelected(context, null)
+                            packPickerOpen = false
+                            onIconPackChanged()
+                        },
+                    )
+                    if (iconPacks.isEmpty()) {
+                        Text(
+                            "未检测到已安装的图标包",
+                            color = TEXT_SOFT,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
+                    }
+                    for (item in iconPacks) {
+                        PackOption(
+                            label = item.label,
+                            selected = pack == item.packageName,
+                            onClick = {
+                                pack = item.packageName
+                                IconPackStore.setSelected(context, item.packageName)
+                                packPickerOpen = false
+                                onIconPackChanged()
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { packPickerOpen = false }) {
+                    Text("关闭", color = Color(0xFF0A84FF))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PackOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color(0xFF0A84FF) else TEXT_PRIMARY,
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) Text("✓", color = Color(0xFF0A84FF), fontSize = 15.sp)
     }
 }
 
@@ -278,6 +405,8 @@ private fun BlurChip(label: String, selected: Boolean, onClick: () -> Unit) {
         )
     }
 }
+
+
 
 
 

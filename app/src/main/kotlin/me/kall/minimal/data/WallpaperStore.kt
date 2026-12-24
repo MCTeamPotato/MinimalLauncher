@@ -3,17 +3,23 @@
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.graphics.Paint
+import android.graphics.Rect
 import me.kall.minimal.core.CropFrame
 import android.util.Log
+import me.kall.minimal.core.WallpaperCrop
 import me.kall.minimal.core.WallpaperMath
 import me.kall.minimal.util.BlurredWallpaper
 import me.kall.minimal.util.WallpaperLoader
 import org.json.JSONObject
 import java.io.File
+import android.view.WindowManager
 import java.io.FileOutputStream
+import kotlin.math.min
 
 object WallpaperStore {
     private const val TAG = "WallpaperStore"
@@ -114,6 +120,47 @@ object WallpaperStore {
         return pushToSystem(context, decode(context, name))
     }
 
+    private fun renderForSystem(context: Context, source: Bitmap, frame: CropFrame): Bitmap {
+        val (viewWidth, viewHeight) = screenSize(context)
+        val placement = WallpaperCrop.placement(
+            frame,
+            source.width,
+            source.height,
+            viewWidth.toFloat(),
+            viewHeight.toFloat(),
+        )
+        val scale = placement.width / source.width
+        val left = (-placement.x / scale).coerceIn(0f, source.width.toFloat())
+        val top = (-placement.y / scale).coerceIn(0f, source.height.toFloat())
+        val right = (left + viewWidth / scale).coerceIn(0f, source.width.toFloat())
+        val bottom = (top + viewHeight / scale).coerceIn(0f, source.height.toFloat())
+        val srcWidth = (right - left).coerceAtLeast(1f)
+        val srcHeight = (bottom - top).coerceAtLeast(1f)
+        val shrink = min(1f, WallpaperMath.MAX_EDGE / maxOf(srcWidth, srcHeight))
+        val outWidth = (srcWidth * shrink).toInt().coerceAtLeast(1)
+        val outHeight = (srcHeight * shrink).toInt().coerceAtLeast(1)
+        val output = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            source,
+            Rect(left.toInt(), top.toInt(), right.toInt().coerceAtLeast(left.toInt() + 1), bottom.toInt().coerceAtLeast(top.toInt() + 1)),
+            Rect(0, 0, outWidth, outHeight),
+            paint,
+        )
+        return output
+    }
+
+    private fun screenSize(context: Context): Pair<Int, Int> {
+        val manager = context.getSystemService(WindowManager::class.java)
+        val bounds = manager?.currentWindowMetrics?.bounds
+        if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+            return bounds.width() to bounds.height()
+        }
+        val metrics = context.resources.displayMetrics
+        return metrics.widthPixels to metrics.heightPixels
+    }
+
     private fun pushToSystem(context: Context, bitmap: Bitmap?): Boolean {
         if (bitmap == null) return false
         return try {
@@ -163,7 +210,10 @@ object WallpaperStore {
             blur.recycle()
             writeMeta(context, meta)
             cleanup(context, meta)
-            if (sync) pushToSystem(context, decode(context, meta.fileName))
+            if (sync) {
+                val systemBitmap = renderForSystem(context, sourceBitmap, frame)
+                pushToSystem(context, systemBitmap)
+            }
             meta
         } catch (e: Throwable) {
             Log.w(TAG, "commit wallpaper failed", e)
@@ -259,5 +309,6 @@ object WallpaperStore {
 
     private fun metaFile(context: Context): File = File(dir(context), META)
 }
+
 
 

@@ -1,4 +1,4 @@
-package me.kall.minimal.data
+﻿package me.kall.minimal.data
 
 import android.content.Context
 import android.content.Intent
@@ -10,12 +10,12 @@ import me.kall.minimal.core.AppQuery
 object LauncherApps {
     private const val TAG = "LauncherApps"
 
-    fun load(context: Context): List<AppEntry> {
+    fun load(context: Context, iconPack: String? = null): List<AppEntry> {
         val pm = context.packageManager
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved: List<ResolveInfo> = pm.queryIntentActivities(query, 0)
         val self = context.packageName
-        return resolved
+        val entries = resolved
             .filter { it.activityInfo != null && it.activityInfo.packageName != self }
             .map { info ->
                 val label = info.loadLabel(pm).toString()
@@ -32,6 +32,23 @@ object LauncherApps {
             }
             .distinctBy { it.key }
             .let { AppQuery.sortByLabel(it) }
+        if (iconPack.isNullOrEmpty()) return entries
+        val overrides = try {
+            IconPackStore.overridesFor(
+                context,
+                iconPack,
+                entries.map { IconPackStore.componentOf(it.packageName, it.activityName) }.toSet(),
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "icon pack apply failed: " + iconPack, e)
+            emptyMap()
+        }
+        if (overrides.isEmpty()) return entries
+        return entries.map { entry ->
+            val key = IconPackStore.componentOf(entry.packageName, entry.activityName)
+            val icon = overrides[key]
+            if (icon == null) entry else entry.copy(icon = icon)
+        }
     }
 
     fun launch(context: Context, entry: AppEntry) {

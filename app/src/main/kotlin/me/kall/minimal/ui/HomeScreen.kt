@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.kall.minimal.core.CropFrame
 import me.kall.minimal.data.AppEntry
+import me.kall.minimal.data.IconPackStore
 import me.kall.minimal.data.LauncherApps
 import me.kall.minimal.data.WallpaperMeta
 import me.kall.minimal.data.WallpaperStore
@@ -62,6 +63,7 @@ fun HomeScreen(context: Context) {
     var editOpen by remember { mutableStateOf(false) }
     var cropSession by remember { mutableStateOf<CropSession?>(null) }
     var wallpaperRevision by remember { mutableIntStateOf(0) }
+    var appRevision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -73,8 +75,10 @@ fun HomeScreen(context: Context) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
-        apps = withContext(Dispatchers.IO) { LauncherApps.load(context) }
+    LaunchedEffect(appRevision) {
+        apps = withContext(Dispatchers.IO) {
+            LauncherApps.load(context, IconPackStore.selected(context))
+        }
     }
 
     LaunchedEffect(wallpaperRevision) {
@@ -93,6 +97,10 @@ fun HomeScreen(context: Context) {
             current.meta.blurBoost <= 0f -> current.display.asImageBitmap()
             else -> current.blur?.asImageBitmap()
         }
+    }
+
+    BackHandler(enabled = !sheetOpen && !editOpen && cropSession == null) {
+        // 桌面本身就是最底层，返回键不做任何事，避免 finish 后系统重拉导致壁纸闪烁
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -163,6 +171,11 @@ fun HomeScreen(context: Context) {
                             cropSession = CropSession(image, cropFrame, null)
                         }
                     },
+                    onIconPackChanged = { appRevision++ },
+                    onRestored = {
+                        appRevision++
+                        wallpaperRevision++
+                    },
                 )
             }
 
@@ -187,7 +200,11 @@ fun HomeScreen(context: Context) {
                                         frame,
                                     )
                                 } else {
-                                    WallpaperStore.updateCrop(context, frame)
+                                    val updated = WallpaperStore.updateCrop(context, frame)
+                                    if (updated != null && updated.syncSystem) {
+                                        WallpaperStore.syncToSystem(context)
+                                    }
+                                    updated
                                 }
                             }
                             if (imported != null) wallpaperRevision++
@@ -213,4 +230,5 @@ private fun SearchPill(modifier: Modifier = Modifier, onClick: () -> Unit) {
             ) { onClick() },
     )
 }
+
 

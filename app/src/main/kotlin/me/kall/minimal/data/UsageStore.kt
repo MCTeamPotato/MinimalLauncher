@@ -75,6 +75,16 @@ object UsageStore {
         return pinnedNow
     }
 
+    fun replacePinned(context: Context, keys: List<String>) {
+        val filtered = keys.filter { it.isNotEmpty() }.distinct()
+        prefs(context).edit().putString(KEY_PINNED, JSONArray(filtered).toString()).apply()
+    }
+
+    fun replaceStats(context: Context, stats: List<UsageStat>) {
+        val trimmed = stats.sortedByDescending { it.lastUsed }.take(MAX_STAT_ENTRIES)
+        saveStats(context, trimmed)
+    }
+
     private fun saveStats(context: Context, stats: List<UsageStat>) {
         val array = JSONArray()
         for (stat in stats) {
