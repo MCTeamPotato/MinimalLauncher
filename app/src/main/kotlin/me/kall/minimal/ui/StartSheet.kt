@@ -1,10 +1,16 @@
-﻿package me.kall.minimal.ui
+package me.kall.minimal.ui
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,7 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -37,7 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,27 +53,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import me.kall.minimal.core.AppListRow
 import me.kall.minimal.core.AppQuery
 import me.kall.minimal.core.CropFrame
 import me.kall.minimal.core.WallpaperMath
 import me.kall.minimal.data.AppEntry
 import me.kall.minimal.data.UsageStore
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -119,8 +134,40 @@ fun StartSheet(
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
+    var draggingEntry by remember { mutableStateOf<AppEntry?>(null) }
+    var dragPoint by remember { mutableStateOf(Offset.Zero) }
+    var dropZone by remember { mutableStateOf<Rect?>(null) }
+    var pinFlash by remember { mutableStateOf<AppEntry?>(null) }
+    var flashScale by remember { mutableFloatStateOf(0.82f) }
+    val flashAlpha by animateFloatAsState(
+        targetValue = if (pinFlash != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "pinFlashAlpha",
+    )
+    LaunchedEffect(pinFlash) {
+        val entry = pinFlash ?: return@LaunchedEffect
+        flashScale = 0.82f
+        delay(16)
+        flashScale = 1.08f
+        delay(160)
+        pinFlash = null
+    }
+
+    val finishDrag: (AppEntry, Boolean) -> Unit = { entry, dropped ->
+        draggingEntry = null
+        if (dropped) {
+            val zone = dropZone
+            val inside = zone != null && zone.contains(dragPoint)
+            if (inside) {
+                if (!pinnedKeys.contains(entry.key)) togglePin(entry)
+                pinFlash = entry
+            }
+        }
+    }
+
     val edgeLimitPx = with(LocalDensity.current) { 28.dp.toPx() }
     val dismissDistancePx = with(LocalDensity.current) { 96.dp.toPx() }
+    val pointerInsideZone = draggingEntry != null && dropZone?.contains(dragPoint) == true
 
     Box(
         Modifier
@@ -210,7 +257,16 @@ fun StartSheet(
                                     entry = row.app,
                                     pinned = pinnedKeys.contains(row.app.key),
                                     onClick = { recordAndLaunch(row.app) },
-                                    onLongClick = { togglePin(row.app) },
+                                    onOpenDetails = { openAppDetails(context, row.app) },
+                                    onDragStart = { point ->
+                                        draggingEntry = row.app
+                                        dragPoint = point
+                                    },
+                                    onDrag = { point -> dragPoint = point },
+                                    onDragEnd = { dropped ->
+                                        val entry = draggingEntry
+                                        if (entry != null) finishDrag(entry, dropped)
+                                    },
                                 )
                             }
                         }
@@ -238,12 +294,90 @@ fun StartSheet(
                 }
             }
         }
+
+        AnimatedVisibility(
+            visible = draggingEntry != null,
+            enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.82f)
+                    .height(64.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(
+                        Color.Black.copy(alpha = if (pointerInsideZone) 0.75f else 0.55f),
+                    )
+                    .onGloballyPositioned { dropZone = it.boundsInRoot() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "拖到这里固定",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 14.sp,
+                )
+            }
+        }
+
+        val floating = draggingEntry
+        val floatingIcon = remember(floating?.key) { floating?.icon?.toImageBitmap() }
+        if (floating != null && floatingIcon != null) {
+            val halfPx = with(LocalDensity.current) { 24.dp.toPx() }
+            Image(
+                bitmap = floatingIcon,
+                contentDescription = floating.label,
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (dragPoint.x - halfPx).roundToInt(),
+                            (dragPoint.y - halfPx).roundToInt(),
+                        )
+                    }
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp)),
+            )
+        }
+
+        val flash = pinFlash
+        val flashIcon = remember(flash?.key) { flash?.icon?.toImageBitmap() }
+        if (flash != null && flashIcon != null) {
+            val halfPx = with(LocalDensity.current) { 22.dp.toPx() }
+            Image(
+                bitmap = flashIcon,
+                contentDescription = flash.label,
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (dragPoint.x - halfPx).roundToInt(),
+                            (dragPoint.y - halfPx - 60.dp.toPx() * flashScale).roundToInt(),
+                        )
+                    }
+                    .size((44 * flashScale).dp)
+                    .graphicsLayer { alpha = flashAlpha }
+                    .clip(RoundedCornerShape(12.dp)),
+            )
+        }
     }
 }
 
 
-private fun buildHeaderIndex(rows: List<AppListRow<AppEntry>>): Map<String, Int> {
-    val index = LinkedHashMap<String, Int>()
+private fun openAppDetails(context: Context, entry: AppEntry) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", entry.packageName, null),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (e: Throwable) {
+        Toast.makeText(context, "打不开应用信息页", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun buildHeaderIndex(rows: List<AppListRow<AppEntry>>): Map<String, Int> {    val index = LinkedHashMap<String, Int>()
     rows.forEachIndexed { position, row ->
         if (row is AppListRow.Header && !index.containsKey(row.letter)) {
             index[row.letter] = position
@@ -422,14 +556,71 @@ private fun AppRow(
     entry: AppEntry,
     pinned: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: (dropped: Boolean) -> Unit,
 ) {
     val icon = remember(entry.key) { entry.icon.toImageBitmap() }
+    val density = LocalDensity.current
+    val dragStartPx = with(density) { 12.dp.toPx() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var armed by remember { mutableStateOf(false) }
+    val rowBackground by androidx.compose.animation.animateColorAsState(
+        targetValue = if (armed) Color(0xFF8E8E93).copy(alpha = 0.45f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 120),
+        label = "rowArmed",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { origin = it.boundsInRoot().topLeft }
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .background(rowBackground)
+            .pointerInput(entry.key) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val phase = withTimeoutOrNull(450L) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: return@withTimeoutOrNull null
+                            if (!change.pressed) return@withTimeoutOrNull "tap"
+                            if ((change.position - down.position).getDistance() > dragStartPx) {
+                                return@withTimeoutOrNull "scroll"
+                            }
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        null
+                    }
+                    when (phase) {
+                        "tap" -> onClick()
+                        "scroll" -> Unit
+                        else -> {
+                            armed = true
+                            var moved = false
+                            var lastPoint = down.position
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                lastPoint = change.position
+                                if (!moved && (lastPoint.y - down.position.y) > dragStartPx) {
+                                    moved = true
+                                    onDragStart(origin + down.position)
+                                }
+                                if (moved) {
+                                    onDrag(origin + lastPoint)
+                                    change.consume()
+                                }
+                                if (!change.pressed) break
+                            }
+                            armed = false
+                            if (moved) onDragEnd(true) else onOpenDetails()
+                        }
+                    }
+                }
+            }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

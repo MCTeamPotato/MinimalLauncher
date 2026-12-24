@@ -1,4 +1,4 @@
-﻿package me.kall.minimal.ui
+package me.kall.minimal.ui
 
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -6,6 +6,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +52,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import me.kall.minimal.core.WallpaperMath
 import me.kall.minimal.data.BackupStore
+import me.kall.minimal.data.DockPrefs
 import me.kall.minimal.data.IconPackStore
 import me.kall.minimal.data.WallpaperMeta
 import me.kall.minimal.data.WallpaperStore
@@ -72,10 +77,13 @@ fun EditPanel(
     onPickUri: (android.net.Uri) -> Unit,
     onAdjustCrop: () -> Unit,
     onIconPackChanged: () -> Unit,
+    onDockChanged: () -> Unit,
     onRestored: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    var dockOn by remember { mutableStateOf(DockPrefs.enabled(context)) }
+    var dockCount by remember { mutableIntStateOf(DockPrefs.count(context)) }
     var blurBoost by remember(meta?.blurBoost) {
         mutableFloatStateOf(meta?.blurBoost ?: WallpaperMeta.DEFAULT_BLUR_BOOST)
     }
@@ -122,6 +130,9 @@ fun EditPanel(
         }
     }
 
+    val edgeLimitPx = with(androidx.compose.ui.platform.LocalDensity.current) { 28.dp.toPx() }
+    val dismissDistancePx = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = PANEL_BG,
@@ -130,6 +141,23 @@ fun EditPanel(
         Column(
             Modifier
                 .fillMaxWidth()
+                .pointerInput(onDismiss) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (down.position.x > edgeLimitPx) return@awaitEachGesture
+                        var travelled = 0f
+                        var shouldDismiss = false
+                        while (!shouldDismiss) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            travelled += change.position.x - change.previousPosition.x
+                            change.consume()
+                            if (!change.pressed) break
+                            if (travelled > dismissDistancePx) shouldDismiss = true
+                        }
+                        if (shouldDismiss) onDismiss()
+                    }
+                }
                 .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 30.dp),
         ) {
             Text("壁纸", color = TEXT_PRIMARY, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -274,6 +302,51 @@ fun EditPanel(
                         checkedTrackColor = Color(0xFF0A84FF).copy(alpha = 0.5f),
                     ),
                 )
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Text("桌面 Dock", color = TEXT_SOFT, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("最近应用 Dock", color = TEXT_PRIMARY, fontSize = 15.sp)
+                    Text(
+                        text = if (dockOn) "底部一行，显示正在运行的应用" else "已隐藏",
+                        color = TEXT_SOFT,
+                        fontSize = 12.sp,
+                    )
+                }
+                Switch(
+                    checked = dockOn,
+                    onCheckedChange = { checked ->
+                        dockOn = checked
+                        DockPrefs.setEnabled(context, checked)
+                        onDockChanged()
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A84FF),
+                        checkedTrackColor = Color(0xFF0A84FF).copy(alpha = 0.5f),
+                    ),
+                )
+            }
+            if (dockOn) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (value in DockPrefs.MIN_COUNT..DockPrefs.MAX_COUNT) {
+                        BlurChip(
+                            label = value.toString(),
+                            selected = dockCount == value,
+                            onClick = {
+                                dockCount = value
+                                DockPrefs.setCount(context, value)
+                                onDockChanged()
+                            },
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(22.dp))

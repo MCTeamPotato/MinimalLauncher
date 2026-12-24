@@ -1,4 +1,4 @@
-﻿package me.kall.minimal.ui
+package me.kall.minimal.ui
 
 import android.content.Context
 import android.net.Uri
@@ -44,8 +44,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.kall.minimal.core.CropFrame
 import me.kall.minimal.data.AppEntry
+import me.kall.minimal.data.DockPrefs
 import me.kall.minimal.data.IconPackStore
 import me.kall.minimal.data.LauncherApps
+import me.kall.minimal.data.OpenAppsStore
+import me.kall.minimal.data.RecentAppsProvider
 import me.kall.minimal.data.WallpaperMeta
 import me.kall.minimal.data.WallpaperStore
 
@@ -64,12 +67,23 @@ fun HomeScreen(context: Context) {
     var cropSession by remember { mutableStateOf<CropSession?>(null) }
     var wallpaperRevision by remember { mutableIntStateOf(0) }
     var appRevision by remember { mutableIntStateOf(0) }
+    var dockEnabled by remember { mutableStateOf(DockPrefs.enabled(context)) }
+    var dockCount by remember { mutableIntStateOf(DockPrefs.count(context)) }
+    var dockApps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var dockRevision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) sheetOpen = false
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    sheetOpen = false
+                    editOpen = false
+                }
+                Lifecycle.Event.ON_RESUME -> dockRevision++
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -78,6 +92,16 @@ fun HomeScreen(context: Context) {
     LaunchedEffect(appRevision) {
         apps = withContext(Dispatchers.IO) {
             LauncherApps.load(context, IconPackStore.selected(context))
+        }
+    }
+
+    LaunchedEffect(apps, dockEnabled, dockCount, dockRevision) {
+        if (!dockEnabled) {
+            dockApps = emptyList()
+            return@LaunchedEffect
+        }
+        dockApps = withContext(Dispatchers.IO) {
+            RecentAppsProvider.load(context, apps, dockCount)
         }
     }
 
@@ -122,6 +146,25 @@ fun HomeScreen(context: Context) {
                 onClick = { sheetOpen = true },
             )
 
+            if (dockEnabled && dockApps.isNotEmpty() && !sheetOpen) {
+                HomeDock(
+                    entries = dockApps,
+                    onLaunch = { entry ->
+                        OpenAppsStore.markOpen(context, entry.packageName)
+                        LauncherApps.launch(context, entry)
+                        dockApps = listOf(entry) + dockApps.filter { it.key != entry.key }
+                    },
+                    onRemove = { entry ->
+                        OpenAppsStore.markClosed(context, entry.packageName)
+                        dockApps = dockApps.filter { it.key != entry.key }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 14.dp),
+                )
+            }
+
             AnimatedVisibility(
                 visible = sheetOpen,
                 modifier = Modifier.fillMaxSize(),
@@ -142,6 +185,7 @@ fun HomeScreen(context: Context) {
                     apps = apps,
                     onDismiss = { sheetOpen = false },
                     onLaunch = { entry ->
+                        OpenAppsStore.markOpen(context, entry.packageName)
                         LauncherApps.launch(context, entry)
                         sheetOpen = false
                     },
@@ -172,9 +216,17 @@ fun HomeScreen(context: Context) {
                         }
                     },
                     onIconPackChanged = { appRevision++ },
+                    onDockChanged = {
+                        dockEnabled = DockPrefs.enabled(context)
+                        dockCount = DockPrefs.count(context)
+                        dockRevision++
+                    },
                     onRestored = {
                         appRevision++
                         wallpaperRevision++
+                        dockEnabled = DockPrefs.enabled(context)
+                        dockCount = DockPrefs.count(context)
+                        dockRevision++
                     },
                 )
             }
