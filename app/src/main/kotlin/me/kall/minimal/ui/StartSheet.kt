@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,6 +67,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.kall.minimal.core.AppListRow
 import me.kall.minimal.core.AppQuery
+import me.kall.minimal.core.CropFrame
+import me.kall.minimal.core.WallpaperMath
 import me.kall.minimal.data.AppEntry
 import me.kall.minimal.data.UsageStore
 
@@ -76,6 +79,8 @@ fun StartSheet(
     context: Context,
     backdrop: ImageBitmap?,
     backdropBrightness: Float,
+    backdropFrame: CropFrame,
+    scrimOverride: Float,
     apps: List<AppEntry>,
     onDismiss: () -> Unit,
     onLaunch: (AppEntry) -> Unit,
@@ -99,8 +104,10 @@ fun StartSheet(
     val recentVisible = showExtraSections && recent.isNotEmpty()
     val pinnedVisible = showExtraSections && pinnedApps.isNotEmpty()
     val extraRows = (if (recentVisible) 1 else 0) + (if (pinnedVisible) 1 else 0)
-    val scrimAlpha = if (backdrop != null) {
-        (0.42f + 0.30f * backdropBrightness.coerceIn(0f, 1f)).coerceIn(0.42f, 0.72f)
+    val scrimAlpha = if (scrimOverride >= 0f) {
+        scrimOverride.coerceIn(0f, 0.9f)
+    } else if (backdrop != null) {
+        WallpaperMath.scrimAlpha(backdropBrightness)
     } else {
         0.62f
     }
@@ -118,13 +125,35 @@ fun StartSheet(
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val edgeLimitPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val dismissDistancePx = with(LocalDensity.current) { 96.dp.toPx() }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(onDismiss) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.position.x > edgeLimitPx) return@awaitEachGesture
+                    var travelled = 0f
+                    var shouldDismiss = false
+                    while (!shouldDismiss) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        travelled += change.position.x - change.previousPosition.x
+                        change.consume()
+                        if (!change.pressed) break
+                        if (travelled > dismissDistancePx) shouldDismiss = true
+                    }
+                    if (shouldDismiss) onDismiss()
+                }
+            },
+    ) {
         if (backdrop != null) {
-            Image(
-                bitmap = backdrop,
-                contentDescription = null,
+            WallpaperCanvas(
+                image = backdrop,
+                frame = backdropFrame,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
             )
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha)))
         } else {
@@ -141,7 +170,6 @@ fun StartSheet(
             SearchBar(
                 query = query,
                 onQueryChange = { query = it },
-                onDismiss = onDismiss,
             )
 
             if (rows.isEmpty() && !recentVisible && !pinnedVisible) {
@@ -271,7 +299,7 @@ private fun buildHeaderIndex(rows: List<AppListRow<AppEntry>>): Map<String, Int>
 }
 
 @Composable
-private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onDismiss: () -> Unit) {
+private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -295,14 +323,6 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit, onDismiss:
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
-        )
-        Text(
-            text = "取消",
-            color = Color.White.copy(alpha = 0.85f),
-            fontSize = 15.sp,
-            modifier = Modifier
-                .clickable { onDismiss() }
-                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         )
     }
 }
@@ -502,4 +522,6 @@ private fun AlphabetIndex(
         }
     }
 }
+
+
 

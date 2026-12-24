@@ -1,6 +1,8 @@
 ﻿package me.kall.minimal.ui
 
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -8,8 +10,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,33 +25,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.kall.minimal.core.CropFrame
 import me.kall.minimal.data.AppEntry
 import me.kall.minimal.data.LauncherApps
-import me.kall.minimal.util.BlurredWallpaper
-import me.kall.minimal.util.WallpaperLoader
+import me.kall.minimal.data.WallpaperMeta
+import me.kall.minimal.data.WallpaperStore
+
+private class CropSession(
+    val image: ImageBitmap,
+    val frame: CropFrame,
+    val uri: Uri?,
+)
 
 @Composable
 fun HomeScreen(context: Context) {
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
-    var wallpaper by remember { mutableStateOf<ImageBitmap?>(null) }
-    var backdrop by remember { mutableStateOf<ImageBitmap?>(null) }
-    var backdropBrightness by remember { mutableFloatStateOf(0.5f) }
+    var snapshot by remember { mutableStateOf<WallpaperStore.Snapshot?>(null) }
     var sheetOpen by remember { mutableStateOf(false) }
+    var editOpen by remember { mutableStateOf(false) }
+    var cropSession by remember { mutableStateOf<CropSession?>(null) }
+    var wallpaperRevision by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -62,21 +75,39 @@ fun HomeScreen(context: Context) {
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) { LauncherApps.load(context) }
-        val loaded = withContext(Dispatchers.IO) { WallpaperLoader.loadBitmap(context) }
-        if (loaded != null) {
-            wallpaper = loaded.asImageBitmap()
-            val blurred = withContext(Dispatchers.IO) { BlurredWallpaper.prepare(loaded) }
-            backdropBrightness = withContext(Dispatchers.IO) { BlurredWallpaper.averageBrightness(blurred) }
-            backdrop = blurred.asImageBitmap()
+    }
+
+    LaunchedEffect(wallpaperRevision) {
+        snapshot = withContext(Dispatchers.IO) { WallpaperStore.load(context) }
+    }
+
+    val meta = snapshot?.meta
+    val cropFrame = remember(snapshot) {
+        if (meta == null) CropFrame() else CropFrame(meta.cropZoom, meta.cropX, meta.cropY)
+    }
+    val display = remember(snapshot) { snapshot?.display?.asImageBitmap() }
+    val backdropImage = remember(snapshot) {
+        val current = snapshot
+        when {
+            current == null -> null
+            current.meta.blurBoost <= 0f -> current.display.asImageBitmap()
+            else -> current.blur?.asImageBitmap()
         }
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Box(Modifier.fillMaxSize()) {
-            val image = wallpaper
-            if (image != null) {
-                Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (display != null) {
+                WallpaperCanvas(display, cropFrame, Modifier.fillMaxSize())
             }
+
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(onLongPress = { editOpen = true })
+                    },
+            )
 
             SearchPill(
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -96,13 +127,71 @@ fun HomeScreen(context: Context) {
             ) {
                 StartSheet(
                     context = context,
-                    backdrop = backdrop,
-                    backdropBrightness = backdropBrightness,
+                    backdrop = backdropImage,
+                    backdropBrightness = meta?.brightness ?: 0.5f,
+                    backdropFrame = cropFrame,
+                    scrimOverride = meta?.scrimOverride ?: WallpaperMeta.AUTO_SCRIM,
                     apps = apps,
                     onDismiss = { sheetOpen = false },
                     onLaunch = { entry ->
                         LauncherApps.launch(context, entry)
                         sheetOpen = false
+                    },
+                )
+            }
+
+            if (editOpen) {
+                EditPanel(
+                    meta = meta,
+                    onDismiss = { editOpen = false },
+                    onChanged = { wallpaperRevision++ },
+                    onPickUri = { uri ->
+                        editOpen = false
+                        scope.launch {
+                            val preview = withContext(Dispatchers.IO) {
+                                WallpaperStore.previewFromUri(context, uri)
+                            }
+                            if (preview != null) {
+                                cropSession = CropSession(preview.asImageBitmap(), CropFrame(), uri)
+                            }
+                        }
+                    },
+                    onAdjustCrop = {
+                        val image = display
+                        if (image != null) {
+                            editOpen = false
+                            cropSession = CropSession(image, cropFrame, null)
+                        }
+                    },
+                )
+            }
+
+            val session = cropSession
+            if (session != null) {
+                BackHandler { cropSession = null }
+                CropEditor(
+                    image = session.image,
+                    initialFrame = session.frame,
+                    onCancel = { cropSession = null },
+                    onConfirm = { frame ->
+                        val uri = session.uri
+                        cropSession = null
+                        scope.launch {
+                            val imported = withContext(Dispatchers.IO) {
+                                if (uri != null) {
+                                    WallpaperStore.importFromUri(
+                                        context,
+                                        uri,
+                                        meta?.blurBoost ?: WallpaperMeta.DEFAULT_BLUR_BOOST,
+                                        meta?.syncSystem ?: true,
+                                        frame,
+                                    )
+                                } else {
+                                    WallpaperStore.updateCrop(context, frame)
+                                }
+                            }
+                            if (imported != null) wallpaperRevision++
+                        }
                     },
                 )
             }
@@ -124,3 +213,4 @@ private fun SearchPill(modifier: Modifier = Modifier, onClick: () -> Unit) {
             ) { onClick() },
     )
 }
+

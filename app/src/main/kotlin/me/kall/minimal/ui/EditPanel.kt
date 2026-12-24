@@ -1,0 +1,283 @@
+﻿package me.kall.minimal.ui
+
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+import me.kall.minimal.core.WallpaperMath
+import me.kall.minimal.data.WallpaperMeta
+import me.kall.minimal.data.WallpaperStore
+
+private val PANEL_BG = Color(0xFF1C1C1E).copy(alpha = 0.98f)
+private val TEXT_PRIMARY = Color.White.copy(alpha = 0.92f)
+private val TEXT_SOFT = Color.White.copy(alpha = 0.55f)
+
+private val BLUR_LEVELS: List<Pair<String, Float>> = listOf(
+    "无" to 0f,
+    "低" to 0.6f,
+    "中" to 1.0f,
+    "高" to 1.6f,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditPanel(
+    meta: WallpaperMeta?,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+    onPickUri: (android.net.Uri) -> Unit,
+    onAdjustCrop: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var blurBoost by remember(meta?.blurBoost) {
+        mutableFloatStateOf(meta?.blurBoost ?: WallpaperMeta.DEFAULT_BLUR_BOOST)
+    }
+    var syncOn by remember(meta?.syncSystem) { mutableStateOf(meta?.syncSystem ?: true) }
+    val autoAlpha = if (meta == null) 0.62f else WallpaperMath.scrimAlpha(meta.brightness)
+    var autoScrim by remember(meta?.scrimOverride) {
+        mutableStateOf(meta == null || meta.scrimOverride < 0f)
+    }
+    var scrimValue by remember(meta?.scrimOverride, meta?.brightness) {
+        mutableFloatStateOf(
+            if (meta == null || meta.scrimOverride < 0f) autoAlpha else meta.scrimOverride,
+        )
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onPickUri(uri)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = PANEL_BG,
+        dragHandle = null,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 30.dp),
+        ) {
+            Text("壁纸", color = TEXT_PRIMARY, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(14.dp))
+
+            PanelAction(
+                title = "选择图片",
+                subtitle = "从相册导入，桌面只显示这张图",
+                onClick = {
+                    picker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+            )
+            if (meta != null) {
+                PanelAction(
+                    title = "调整位置",
+                    subtitle = "拖动/双指缩放，重新安排这张壁纸的裁剪",
+                    onClick = onAdjustCrop,
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("模糊强度", color = TEXT_SOFT, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for ((label, value) in BLUR_LEVELS) {
+                    BlurChip(
+                        label = label,
+                        selected = kotlin.math.abs(blurBoost - value) < 0.01f,
+                        onClick = {
+                            blurBoost = value
+                            if (meta != null) {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        WallpaperStore.updateBlur(context, value)
+                                    }
+                                    onChanged()
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (meta != null) {
+                Spacer(Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("开始菜单遮罩", color = TEXT_PRIMARY, fontSize = 15.sp)
+                        Text(
+                            text = if (autoScrim) {
+                                "自动 · " + (scrimValue * 100).roundToInt() + "%"
+                            } else {
+                                (scrimValue * 100).roundToInt().toString() + "%"
+                            },
+                            color = TEXT_SOFT,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Text(
+                        text = "自动",
+                        color = if (autoScrim) Color(0xFF0A84FF) else TEXT_SOFT,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clickable {
+                                autoScrim = true
+                                scrimValue = autoAlpha
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        WallpaperStore.updateScrim(context, WallpaperMeta.AUTO_SCRIM)
+                                    }
+                                    onChanged()
+                                }
+                            }
+                            .padding(8.dp),
+                    )
+                }
+                Slider(
+                    value = scrimValue,
+                    onValueChange = {
+                        autoScrim = false
+                        scrimValue = it
+                    },
+                    onValueChangeFinished = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                WallpaperStore.updateScrim(context, scrimValue)
+                            }
+                            onChanged()
+                        }
+                    },
+                    valueRange = 0f..0.9f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White.copy(alpha = 0.72f),
+                        inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+                    ),
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("同步到系统壁纸", color = TEXT_PRIMARY, fontSize = 15.sp)
+                    Text(
+                        "写入系统桌面和锁屏，部分机型可能失败",
+                        color = TEXT_SOFT,
+                        fontSize = 12.sp,
+                    )
+                }
+                Switch(
+                    checked = syncOn,
+                    onCheckedChange = { checked ->
+                        syncOn = checked
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                WallpaperStore.updateSync(context, checked)
+                            }
+                            if (updated != null) {
+                                onChanged()
+                                if (checked) {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        WallpaperStore.syncToSystem(context)
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "已同步到系统壁纸" else "系统不允许写入，仅应用内生效",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFF0A84FF),
+                        checkedTrackColor = Color(0xFF0A84FF).copy(alpha = 0.5f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelAction(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TEXT_PRIMARY, fontSize = 15.sp)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = TEXT_SOFT, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun BlurChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .width(66.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
+            .clickable { onClick() }
+            .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else TEXT_SOFT,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+
+

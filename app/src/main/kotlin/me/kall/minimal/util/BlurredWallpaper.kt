@@ -6,7 +6,7 @@ object BlurredWallpaper {
     private const val MAX_EDGE = 480
     private const val PASSES = 3
 
-    fun prepare(source: Bitmap): Bitmap {
+    fun prepare(source: Bitmap, boost: Float = 1f): Bitmap {
         val width = source.width
         val height = source.height
         if (width <= 0 || height <= 0) return source
@@ -19,7 +19,9 @@ object BlurredWallpaper {
         } else {
             Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
         }
-        val radius = (maxOf(targetWidth, targetHeight) / 96).coerceIn(2, 12)
+        val base = (maxOf(targetWidth, targetHeight) / 96).coerceIn(2, 12)
+        if (boost <= 0f) return small
+        val radius = (base * boost).toInt().coerceIn(1, 24)
         return boxBlur(small, radius)
     }
 
