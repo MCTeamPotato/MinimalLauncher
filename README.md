@@ -9,12 +9,14 @@
 ## 特性
 
 - **纯壁纸桌面**：无图标、无 Dock、无时钟/日期，主体画面不被遮挡。
+- **自持壁纸**：从相册（Photo Picker，免存储权限）选图，应用内自己绘制，不依赖系统壁纸；支持非破坏式裁剪（拖动平移、双指缩放 1–4x，随时可重调）。
+- **壁纸调节**：模糊强度四档（无/低/中/高）、开始菜单遮罩手动覆盖（0–90%）或自动按亮度计算、可选同步回系统壁纸。
 - **隐形热区**：屏幕中下部 82% 宽 × 50% 高完全透明区域（无背景、无水波纹），点按弹出开始菜单。
-- **玻璃质感开始菜单**：壁纸预模糊位图 + 黑色遮罩；读不到壁纸时退化为纯黑半透明遮罩。
+- **玻璃质感开始菜单**：壁纸预模糊位图 + 黑色遮罩，背景跟随壁纸裁剪参数；无自持壁纸时退化为纯黑半透明遮罩。
 - **搜索优先 + 拼音匹配**：支持按应用名、包名、全拼、首字母过滤（如 微信 → `wx` / `weixin`）。
-- **A–Z 分组列表**：按中文排序规则分组，右侧字母索引条可点按/拖动快速定位。
+- **A–Z 分组列表**：按中文排序规则分组，右侧字母索引条可点按/拖动快速定位；搜索框右侧圆形按钮一键回到顶部。
 - **已固定 + 最近使用**：长按列表行或已固定块即可切换固定状态，使用频次与固定列表持久化。
-- **细节交互**：打开菜单不自动聚焦搜索框；返回键、多任务键、Home 键、点击「取消」均可收回菜单；列表底部留出空白余量并在导航条上沿硬裁切。
+- **细节交互**：打开菜单不自动聚焦搜索框；返回键、多任务键、Home 键、左缘向右滑动均可收回菜单；列表底部留出空白余量并在导航条上沿硬裁切。
 
 ## 技术栈
 
@@ -32,20 +34,22 @@
 MinimalLauncher/
 ├── app/
 │   └── src/main/
-│       ├── AndroidManifest.xml          # HOME / LAUNCHER intent-filter、QUERY_ALL_PACKAGES
+│       ├── AndroidManifest.xml          # HOME / LAUNCHER intent-filter、QUERY_ALL_PACKAGES、SET_WALLPAPER
 │       ├── kotlin/me/kall/minimal/
 │       │   ├── MainActivity.kt          # 入口、edge-to-edge、强制深色状态栏图标
-│       │   ├── data/                    # AppEntry、LauncherApps、PinyinIndex、UsageStore
-│       │   ├── ui/                      # HomeScreen（壁纸+热区）、StartSheet（开始菜单）、IconPainter
-│       │   └── util/                    # WallpaperLoader、BlurredWallpaper
+│       │   ├── data/                    # AppEntry、LauncherApps、PinyinIndex、UsageStore、WallpaperStore、WallpaperMeta
+│       │   ├── ui/                      # HomeScreen、StartSheet、EditPanel、CropEditor、WallpaperCanvas、IconPainter
+│       │   └── util/                    # WallpaperLoader（亮度采样）、BlurredWallpaper（预模糊派生图）
 │       └── res/
 ├── core/
 │   └── src/
-│       ├── main/kotlin/me/kall/minimal/core/AppQuery.kt   # 排序/分组/拼音过滤/最近使用/固定
-│       └── test/kotlin/.../AppQueryTest.kt                # JUnit 5 单测
+│       ├── main/kotlin/me/kall/minimal/core/
+│       │   ├── AppQuery.kt              # 排序/分组/拼音过滤/最近使用/固定
+│       │   ├── WallpaperMath.kt         # 降采样倍数、遮罩透明度、文字亮度判定
+│       │   └── WallpaperCrop.kt         # 裁剪归一化与铺满约束
+│       └── test/kotlin/.../             # JUnit 5 单测（AppQuery / WallpaperMath / WallpaperCrop）
 ├── docs/
-│   ├── 极简桌面设计方案.md               # 完整设计与技术方案
-│   └── memory/                          # 开发过程记录
+│   └── 极简桌面设计方案.md               # 完整设计与技术方案
 ├── build.gradle / settings.gradle
 └── gradle.properties
 ```
@@ -81,10 +85,11 @@ adb shell cmd package set-home-activity com.miui.home/.launcher.Launcher
 ## 使用方式
 
 1. 在桌面壁纸任意中下部区域**点按**（不是上滑），开始菜单淡入上浮。
-2. 点顶部搜索框输入名称 / 拼音 / 首字母，列表实时过滤。
+2. 点顶部搜索框输入名称 / 拼音 / 首字母，列表实时过滤；搜索框右侧「↑」按钮回到列表顶部。
 3. 空输入时显示「已固定」与「最近使用」；列表右侧字母条可快速跳转。
 4. 长按应用行可固定 / 取消固定。
 5. 按返回键、多任务键、Home 键，或在左缘向右滑动收回菜单，回到纯净壁纸。
+6. 长按壁纸空白打开编辑面板：选图、调整裁剪、模糊强度、开始菜单遮罩、同步系统壁纸。
 
 ## 已知限制
 
@@ -97,7 +102,9 @@ adb shell cmd package set-home-activity com.miui.home/.launcher.Launcher
 
 - [x] M1 骨架：默认桌面、壁纸层、应用列表读取与启动
 - [x] M2 开始菜单：浮层、预模糊、动画、A–Z 列表、拼音搜索、字母索引
-- [ ] M3 打磨：浅色壁纸对比度、列表入场动画、手动选图兜底
-- [ ] M4 边角：编辑面板、图标包、双击息屏、文字浅色/深色开关、配置备份
+- [x] M3 打磨：遮罩亮度自适应、状态栏图标下发、回到顶部按钮
+- [x] M3.5 自持壁纸：仓库、相册选图、裁剪、模糊、遮罩调节、同步系统壁纸
+- [ ] M4 边角：双击息屏、图标包、配置备份、深色模式（「文字配色」已否决：遮罩已保证白字可读）
 
 更完整的设计与决策记录见 [`docs/极简桌面设计方案.md`](docs/极简桌面设计方案.md)。
+

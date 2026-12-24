@@ -3,7 +3,6 @@
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -38,9 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -63,7 +59,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.kall.minimal.core.AppListRow
 import me.kall.minimal.core.AppQuery
@@ -90,7 +85,6 @@ fun StartSheet(
     var query by remember { mutableStateOf("") }
     var usage by remember { mutableStateOf(UsageStore.loadStats(context)) }
     var pinnedKeys by remember { mutableStateOf(UsageStore.loadPinned(context)) }
-    val revealed = remember { mutableStateMapOf<String, Boolean>() }
 
     val filtered = remember(query, apps) { AppQuery.filter(apps, query) }
     val rows = remember(filtered) { AppQuery.alphabetRows(filtered) }
@@ -192,16 +186,12 @@ fun StartSheet(
                     ) {
                         if (pinnedVisible) {
                             item(key = "pinned") {
-                                EnterItem(revealed, "pinned", 0) {
-                                    PinnedSection(pinnedApps, recordAndLaunch, togglePin)
-                                }
+                                PinnedSection(pinnedApps, recordAndLaunch, togglePin)
                             }
                         }
                         if (recentVisible) {
                             item(key = "recent") {
-                                EnterItem(revealed, "recent", 1) {
-                                    RecentSection(recent, recordAndLaunch)
-                                }
+                                RecentSection(recent, recordAndLaunch)
                             }
                         }
 
@@ -213,21 +203,15 @@ fun StartSheet(
                                     is AppListRow.Item -> "app-" + row.app.key
                                 }
                             },
-                        ) { index, row ->
-                            val appearKey = when (row) {
-                                is AppListRow.Header -> "header-" + row.letter
-                                is AppListRow.Item -> "app-" + row.app.key
-                            }
-                            EnterItem(revealed, appearKey, extraRows + index) {
-                                when (row) {
-                                    is AppListRow.Header -> HeaderRow(row.letter)
-                                    is AppListRow.Item -> AppRow(
-                                        entry = row.app,
-                                        pinned = pinnedKeys.contains(row.app.key),
-                                        onClick = { recordAndLaunch(row.app) },
-                                        onLongClick = { togglePin(row.app) },
-                                    )
-                                }
+                        ) { _, row ->
+                            when (row) {
+                                is AppListRow.Header -> HeaderRow(row.letter)
+                                is AppListRow.Item -> AppRow(
+                                    entry = row.app,
+                                    pinned = pinnedKeys.contains(row.app.key),
+                                    onClick = { recordAndLaunch(row.app) },
+                                    onLongClick = { togglePin(row.app) },
+                                )
                             }
                         }
                         item(key = "bottom-space") {
@@ -257,38 +241,6 @@ fun StartSheet(
     }
 }
 
-private const val ENTER_STEP_MS = 12
-private const val ENTER_MAX_DELAY_MS = 200
-private const val ENTER_FADE_MS = 220
-
-@Composable
-private fun EnterItem(
-    revealed: MutableMap<String, Boolean>,
-    itemKey: String,
-    delayIndex: Int,
-    content: @Composable () -> Unit,
-) {
-    val shown = revealed[itemKey] == true
-    LaunchedEffect(itemKey) {
-        if (!shown) {
-            delay((delayIndex * ENTER_STEP_MS).coerceAtMost(ENTER_MAX_DELAY_MS).toLong())
-            revealed[itemKey] = true
-        }
-    }
-    val progress by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(durationMillis = ENTER_FADE_MS, easing = LinearOutSlowInEasing),
-        label = "enter",
-    )
-    Box(
-        Modifier.graphicsLayer {
-            alpha = progress
-            translationY = (1f - progress) * 12.dp.toPx()
-        },
-    ) {
-        content()
-    }
-}
 
 private fun buildHeaderIndex(rows: List<AppListRow<AppEntry>>): Map<String, Int> {
     val index = LinkedHashMap<String, Int>()
@@ -555,6 +507,7 @@ private fun AlphabetIndex(
         }
     }
 }
+
 
 
 
