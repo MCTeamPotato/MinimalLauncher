@@ -170,6 +170,8 @@ fun StartSheet(
             SearchBar(
                 query = query,
                 onQueryChange = { query = it },
+                atTop = !listState.canScrollBackward,
+                onBackToTop = { scope.launch { listState.animateScrollToItem(0) } },
             )
 
             if (rows.isEmpty() && !recentVisible && !pinnedVisible) {
@@ -299,7 +301,12 @@ private fun buildHeaderIndex(rows: List<AppListRow<AppEntry>>): Map<String, Int>
 }
 
 @Composable
-private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
+private fun SearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    atTop: Boolean,
+    onBackToTop: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -323,6 +330,32 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
+        )
+        Spacer(Modifier.width(10.dp))
+        BackToTopButton(atTop = atTop, onClick = onBackToTop)
+    }
+}
+
+@Composable
+private fun BackToTopButton(atTop: Boolean, onClick: () -> Unit) {
+    val enabledAlpha by animateFloatAsState(
+        targetValue = if (atTop) 0.34f else 1f,
+        animationSpec = tween(durationMillis = 160),
+        label = "backToTopAlpha",
+    )
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.White.copy(alpha = 0.14f * enabledAlpha))
+            .clickable(enabled = !atTop) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "↑",
+            color = Color.White.copy(alpha = 0.9f * enabledAlpha),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
