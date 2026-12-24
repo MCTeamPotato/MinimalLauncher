@@ -23,6 +23,31 @@ object BlurredWallpaper {
         return boxBlur(small, radius)
     }
 
+    fun averageBrightness(bitmap: Bitmap): Float {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return 0.5f
+        val stepX = (width / 24).coerceAtLeast(1)
+        val stepY = (height / 24).coerceAtLeast(1)
+        var sum = 0.0
+        var count = 0
+        var y = 0
+        while (y < height) {
+            var x = 0
+            while (x < width) {
+                val pixel = bitmap.getPixel(x, y)
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                sum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count == 0) 0.5f else (sum / count).toFloat()
+    }
+
     private fun boxBlur(bitmap: Bitmap, radius: Int): Bitmap {
         val width = bitmap.width
         val height = bitmap.height

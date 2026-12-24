@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +48,7 @@ fun HomeScreen(context: Context) {
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var wallpaper by remember { mutableStateOf<ImageBitmap?>(null) }
     var backdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    var backdropBrightness by remember { mutableFloatStateOf(0.5f) }
     var sheetOpen by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -63,9 +65,9 @@ fun HomeScreen(context: Context) {
         val loaded = withContext(Dispatchers.IO) { WallpaperLoader.loadBitmap(context) }
         if (loaded != null) {
             wallpaper = loaded.asImageBitmap()
-            backdrop = withContext(Dispatchers.IO) {
-                BlurredWallpaper.prepare(loaded).asImageBitmap()
-            }
+            val blurred = withContext(Dispatchers.IO) { BlurredWallpaper.prepare(loaded) }
+            backdropBrightness = withContext(Dispatchers.IO) { BlurredWallpaper.averageBrightness(blurred) }
+            backdrop = blurred.asImageBitmap()
         }
     }
 
@@ -95,6 +97,7 @@ fun HomeScreen(context: Context) {
                 StartSheet(
                     context = context,
                     backdrop = backdrop,
+                    backdropBrightness = backdropBrightness,
                     apps = apps,
                     onDismiss = { sheetOpen = false },
                     onLaunch = { entry ->
