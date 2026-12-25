@@ -78,8 +78,9 @@ fun HomeScreen(context: Context) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
+                    // 不要关闭 editOpen：选择图片/导入导出会拉起系统界面触发 ON_PAUSE，
+                    // 关闭面板会注销其中的 ActivityResultLauncher，导致结果回调丢失。
                     sheetOpen = false
-                    editOpen = false
                 }
                 Lifecycle.Event.ON_RESUME -> dockRevision++
                 else -> Unit
@@ -157,6 +158,12 @@ fun HomeScreen(context: Context) {
                     onRemove = { entry ->
                         OpenAppsStore.markClosed(context, entry.packageName)
                         dockApps = dockApps.filter { it.key != entry.key }
+                        scope.launch {
+                            val refreshed = withContext(Dispatchers.IO) {
+                                RecentAppsProvider.load(context, apps, dockCount)
+                            }
+                            dockApps = refreshed
+                        }
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -200,11 +207,21 @@ fun HomeScreen(context: Context) {
                     onPickUri = { uri ->
                         editOpen = false
                         scope.launch {
-                            val preview = withContext(Dispatchers.IO) {
-                                WallpaperStore.previewFromUri(context, uri)
+                            val preview = try {
+                                withContext(Dispatchers.IO) {
+                                    WallpaperStore.previewFromUri(context, uri)
+                                }
+                            } catch (e: Throwable) {
+                                null
                             }
                             if (preview != null) {
                                 cropSession = CropSession(preview.asImageBitmap(), CropFrame(), uri)
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "图片读取失败，换一张试试",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
                             }
                         }
                     },
